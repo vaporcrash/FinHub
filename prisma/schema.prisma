@@ -1,0 +1,90 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             String   @id @default(cuid())
+  email          String   @unique
+  hashedPassword String
+  name           String?
+  createdAt      DateTime @default(now())
+  items          Item[]
+}
+
+// One Item = one Plaid bank connection (one Link session)
+model Item {
+  id                    String       @id @default(cuid())
+  userId                String
+  user                  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plaidItemId           String       @unique
+  accessTokenCiphertext String // AES-256-GCM encrypted Plaid access_token, never stored in plaintext
+  institutionId         String?
+  institutionName       String?
+  status                String       @default("active") // active | error | requires_relink
+  transactionsCursor    String? // Plaid /transactions/sync cursor for incremental sync
+  lastSyncedAt          DateTime?
+  createdAt             DateTime     @default(now())
+  accounts              FinAccount[]
+
+  @@index([userId])
+}
+
+// Named FinAccount to avoid clashing with a future auth "Account" model
+model FinAccount {
+  id               String        @id @default(cuid())
+  itemId           String
+  item             Item          @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  plaidAccountId   String        @unique
+  name             String
+  officialName     String?
+  type             String // depository | credit | loan | investment | other
+  subtype          String?
+  mask             String?
+  currentBalance   Float?
+  availableBalance Float?
+  isoCurrencyCode  String?
+  updatedAt        DateTime      @updatedAt
+  transactions     Transaction[]
+  holdings         Holding[]
+
+  @@index([itemId])
+}
+
+model Transaction {
+  id                  String     @id @default(cuid())
+  accountId           String
+  account             FinAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  plaidTransactionId  String     @unique
+  amount               Float // Plaid convention: positive = money out, negative = money in
+  isoCurrencyCode     String?
+  date                DateTime
+  name                String
+  merchantName        String?
+  category            String? // primary Plaid personal-finance-category
+  pending             Boolean    @default(false)
+  createdAt           DateTime   @default(now())
+
+  @@index([accountId, date])
+}
+
+model Holding {
+  id               String     @id @default(cuid())
+  accountId        String
+  account          FinAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  plaidSecurityId  String
+  securityName     String?
+  tickerSymbol     String?
+  quantity         Float
+  institutionPrice Float?
+  institutionValue Float?
+  costBasis        Float?
+  isoCurrencyCode  String?
+  updatedAt        DateTime   @updatedAt
+
+  @@unique([accountId, plaidSecurityId])
+}
